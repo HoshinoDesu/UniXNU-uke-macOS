@@ -59,7 +59,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: TongHuaQWQ/UniXNU
-          ref: macos
+          ref: daafee36c6f16d3d0734cf403170e074755ea6cb
           path: UniXNU
 
       - name: Init DarwinBoot submodule (DarwinBootPkg)
@@ -121,6 +121,17 @@ jobs:
           .venv-edk2/bin/pip install --quiet -r uefi-uke/pip-requirements.txt
           echo "$PWD/.venv-edk2/bin" >> "$GITHUB_PATH"
 
+      - name: Test uke without early USB snapshot
+        working-directory: uefi-uke
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 1e5b0005e4ee55e4ebce77548ae5b4d9255a18db
+          file=Platforms/Xiaomi/ukePkg/uke.dsc
+          test "$(grep -Fc 'gUkePkgTokenSpaceGuid.PcdUkeUsbSnapshot|1' "$file")" = 1
+          sed -i 's/gUkePkgTokenSpaceGuid\.PcdUkeUsbSnapshot|1/gUkePkgTokenSpaceGuid.PcdUkeUsbSnapshot|0/' "$file"
+          grep -F 'PcdUkeUsbHandoff|1' "$file"
+          grep -F 'PcdUkeUsbSnapshot|0' "$file"
+          git diff -- "$file"
       - name: Build uke UEFI (BootShim + SILICIUM_UEFI.fd)
         working-directory: uefi-uke
         env:
