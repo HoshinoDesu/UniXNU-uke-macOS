@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: TongHuaQWQ/UniXNU
-          ref: macos
+          ref: daafee36c6f16d3d0734cf403170e074755ea6cb
           path: UniXNU
           submodules: false
 
@@ -98,29 +98,28 @@ jobs:
           # Sync official UniXNU/UniXNU scripts/seed-data-grow.py (adds wait_for_container 30s retry on macos-26).
           curl -fsSL https://raw.githubusercontent.com/UniXNU/UniXNU/main/scripts/seed-data-grow.py -o scripts/seed-data-grow.py
           mkdir -p build/macos-data-seed
-          sudo python3 scripts/make-macos-data-seed.py "$OS" build/macos-data-seed/data.dbr \
-            --gib "${{ inputs.data_gib || '192' }}" \
-            --volume-uuid "${{ inputs.volume_uuid || 'BB2462E2-040E-4F82-9C69-CACB7A872551' }}"
-          ls -lh build/macos-data-seed/data.dbr
-          shasum -a 256 build/macos-data-seed/data.dbr | tee build/macos-data-seed/data.dbr.sha256
-
-      - name: Check the size and format of the generated seed
-        working-directory: UniXNU
-        run: |
-          set -euo pipefail
+          set +x
+          umask 077
+          OS=$(realpath "$OS")
           cd build/macos-data-seed
+          python3 -c 'import secrets; print(secrets.token_hex(12))' > password.txt
+          pw=$(cat password.txt)
+          echo "::add-mask::$pw"
+          sudo python3 ../../scripts/make-macos-data-seed.py "$OS" data.dbr \
+            --gib 192 --volume-uuid BB2462E2-040E-4F82-9C69-CACB7A872551 \
+            --skip-setup --user "liu:$pw" --auto-login
+          unset pw
           test "$(head -c 8 data.dbr)" = DBRDISK1
-          test "$(stat -f %z data.dbr)" -lt 268435456
-          gzip -6 data.dbr
-          ls -lh
-      - name: Upload the macOS Data seed
-        timeout-minutes: 6
+          test "$(stat -f %z data.dbr)" -lt 30827520
+          shasum -a 256 data.dbr > data.dbr.sha256
+          echo 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUQvekNDQW1lZ0F3SUJBZ0lVZEs2UzV3eWlYY2ZIbTBuby9uRnVWVWZ2Q2RVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0R6RU5NQXNHQTFVRUF3d0VjMlZsWkRBZUZ3MHlOakV5TWpreU1ERXlNekphRncweU56QXhNamd5TURFeQpNekphTUE4eERUQUxCZ05WQkFNTUJITmxaV1F3Z2dHaU1BMEdDU3FHU0liM0RRRUJBUVVBQTRJQmp3QXdnZ0dLCkFvSUJnUUNOUDhyYlc3d2xwbkdLUStSSjZVM0p5N2RFOUFuUG9Ycko5NmN6U1RybWRzc2liYXpMSnBSUVVKa2oKRk9TK0JvNnkyNVNDVUtTLzI0VnJieDB5OFByeFNabUw3dlNzNGZqT0hhSHUyUzdHdnZoUkxyc1JPdmQyRkI3cwpaR3pnSjc4TVRjZE1MMTNVRzZwYjZKTTZLbEVIS0dsZTcvMlY4L0VhUHg5ODlwR2dPKzVXRXhTNERpN3ZLTnFKClJJZzVwVyszQ2dyaDh5VUUrZkozNWlJVGU2NDlMRk16RlNWUEcrdVdLZ005aUFZRjM4SUt4ZXo5ek1aSWU2QmcKT0hwR0FYRUsyNW4zNkVyQkJTOEU2OWhhMmhMSFpLYkdtSXpDeHY3TDRDQ3M2a2RYZ3ZpbzEvc2JkZ2xkRUJWVwpmYS9GdENQRWNhbWR5NmtWelBWYVloaWJvV1gzMUN4aWllK0xxMVByemlkT2pKbHlNY0owOHo0Z1haSEJUV0hsClA4djdZWVJmTTBkZEZNMXVaTlNlU1pkQ3pnVmhPNEFsTWZZRlBqSElmeVJQb25vejZmRDM1OFBYbHhOcE81VEIKTVlITVlZZjRqckdScThQWVdjUTArUzZ3Yi94KzU1dTlZRTBtZFgwaW1RUElPZ0s5WTRJdVg2YUtrVDFXZ1R3bgpoTGIvNS9VQ0F3RUFBYU5UTUZFd0hRWURWUjBPQkJZRUZQOE42eEs5anVoeXVIMGtZVC8rcDRuUHlkZVFNQjhHCkExVWRJd1FZTUJhQUZQOE42eEs5anVoeXVIMGtZVC8rcDRuUHlkZVFNQThHQTFVZEV3RUIvd1FGTUFNQkFmOHcKRFFZSktvWklodmNOQVFFTEJRQURnZ0dCQUVSZDVEVWphMTBFOEoxTmtCeVJuSWpBSGNES1BwM25LaDBXYTJCTgo3VHFOcHlXZUlNN1FudVdLVzhma2tDRTFydDFDU2hlUk45cTdJaXNnbzJaVm14OGFoU3NVVTZUL3JTWk9PK0NlCnlteVZNRDQ1dU1vYTYvREtSNnhPc3U3OFlQZGFZYkhiWG1PbnVFeXpmc09xdkRWamdvOFFFT0lmeDZQNDFrV28KY0F2bW0xdjNHa2t0Uk93RkNjNnJHMnpHNkp5ZlQydERwVW1rdzlPSzJLdGx5bTM4ZTlEN0ZkNHh1Tkc3cFVwZQpRQUlaUGZwcUs5alVpc0kzSW1ncTU5Z0dEUjk3N0V1dytTaG5qYlgrUGx1V1JEVDU4ZmpkcU1SSVhYRFNGdk1KCnZaUHRkZ0lSb3pzaXpITTJuQndpc0FRSUhPeUU1dUNJL2FXNmk5b2ZGaDFRM0dTRGpsZzUxTzk4RGNNZ3dsTTAKTFJ3SkZVVUxyUzZIdTBwQnVhdDlzTnlvMkJLcUtiV3oyaWt1MWZVVjJDR0NNaHhrMytaY0dYT2dGMS9kNDlOLwoxNVhlbGZ5OXZ2UE1BZmhQdXp0M0RvUm1iMFA4dVc4dDRmQ3JHcUs0MTZkTWhlL1V2UGwrTC91Y25rNlVHREg2CkQxY1JBU0l3YWd3aFZ0V045N05LUU9xU2p3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=' | base64 -D > recipient.pem
+          tar -czf - data.dbr data.dbr.sha256 password.txt | "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-cbc -outform DER -out seed.cms recipient.pem
+          shasum -a 256 seed.cms
+      - name: Upload encrypted archive only
         uses: actions/upload-artifact@v4
         with:
-          name: uke-macos-data-seed-${{ inputs.data_gib || '192' }}g
-          path: |
-            UniXNU/build/macos-data-seed/data.dbr.gz
-            UniXNU/build/macos-data-seed/data.dbr.sha256
+          name: encrypted-seed
+          path: UniXNU/build/macos-data-seed/seed.cms
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
