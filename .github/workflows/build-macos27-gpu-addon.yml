@@ -98,6 +98,12 @@ jobs:
           import subprocess
           import tempfile
 
+          for helper in ('scripts/build-boot-runtime.py', 'scripts/absent-service/build.py'):
+              p = Path(helper)
+              src = p.read_text()
+              old = "'--pagesize', '4096'"
+              assert old in src
+              p.write_text(src.replace(old, "'--pagesize', '16384'"))
           spec = importlib.util.spec_from_file_location('build_boot_runtime', 'scripts/build-boot-runtime.py')
           bbr = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(bbr)
@@ -165,7 +171,7 @@ jobs:
       - name: Upload macOS 27.3 GPU addon artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos27-desktop-helpers
+          name: macos27-desktop-helpers-16k
           path: |
             UniXNU/build/addon-out/gpuaddon-macos27.bin
             UniXNU/build/addon-out/cdhashes.json
