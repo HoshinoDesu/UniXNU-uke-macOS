@@ -1,4 +1,4 @@
-name: build-uke-uefi
+name: RAM ONLY - initializes macOS Data - never flash
 
 # Standalone Ubuntu CI workflow to build the unified 16K + 8GB/12GB auto-detect UEFI
 # (Mu-Silicium for Xiaomi Pad 7 / uke) and upload `uke-uefi` (ANDROID! boot.img + .sha256)
@@ -79,6 +79,59 @@ jobs:
           cp -R drivers/DarwinBoot/DarwinBootPkg package/DarwinBootPkg
           ls -la package/DarwinBootPkg/Driver/DarwinBoot.inf
 
+      - name: RAM-only install test - require exact existing install entry
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          cd package/UniXNUPkg/Library/UniXNULib
+          echo '520ac442edcfd6c2a2f64d0fe73ec5520c60b7fad0fd542bebE9BDE60D724E87  Main.c' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("Main.c")
+          s=p.read_text()
+          s=s[:s.index("  Countdown = TRUE;")].replace("  UINTN            Index;", "  UINTN            Length;").replace("  BOOLEAN          Countdown;", "  STATIC BOOLEAN   Attempted = FALSE;")
+          assert 'STATIC BOOLEAN   Attempted' in s and 'UINTN            Length;' in s
+          s+=r'''  // Only for a single fastboot boot. Never install this firmware.
+            if (Attempted || Config.EntryCount < 2 || Config.DefaultIndex != 0) {
+              return EFI_ABORTED;
+            }
+            Attempted = TRUE;
+            Entry = &Config.Entries[1];
+            if (Config.Entries[0].Type != UniXNUEntryXnu || Config.Entries[0].Id == NULL ||
+                AsciiStrCmp (Config.Entries[0].Id, "xnu") != 0 || Config.Entries[0].Confirm != NULL ||
+                Entry->Type != UniXNUEntryXnu || Entry->Id == NULL || AsciiStrCmp (Entry->Id, "install") != 0 ||
+                Entry->Title == NULL || StrCmp (Entry->Title, L"First install (erase macOS Data)") != 0 ||
+                Entry->Confirm == NULL || StrCmp (Entry->Confirm, L"Erase and initialize macOS Data?") != 0 ||
+                Entry->ConfirmCount != 1 || Entry->ConfirmTitles == NULL || Entry->ConfirmTitles[0] == NULL ||
+                StrCmp (Entry->ConfirmTitles[0], L"Erase Data and install") != 0 ||
+                Entry->ConfirmArgs == NULL || Entry->ConfirmArgs[0] == NULL || StrCmp (Entry->ConfirmArgs[0], L"data-reset=1") != 0 ||
+                Entry->Path == NULL || Config.Entries[0].Path == NULL || StrCmp (Entry->Path, Config.Entries[0].Path) != 0 ||
+                Entry->Args == NULL || Config.Entries[0].Args == NULL || StrCmp (Entry->Args, Config.Entries[0].Args) != 0 ||
+                StrLen (Entry->Args) != 966 || StrStr (Entry->Args, L"data-reset") != NULL ||
+                StrStr (Entry->Args, L"data-persist=2") == NULL || StrStr (Entry->Args, L"gpu-metal=2") == NULL ||
+                StrStr (Entry->Args, L"native-ufs-mcq=0") == NULL) {
+              UniXNULog ("RAM install refused: unexpected configuration");
+              return EFI_ABORTED;
+            }
+            BootCopy = *Entry;
+            Length = StrLen (Entry->Args) + 1 + StrLen (Entry->ConfirmArgs[0]) + 1;
+            BootCopy.Args = AllocateZeroPool (Length * sizeof (CHAR16));
+            if (BootCopy.Args == NULL) {
+              return EFI_OUT_OF_RESOURCES;
+            }
+            if (UnicodeSPrint (BootCopy.Args, Length * sizeof (CHAR16), L"%s %s", Entry->Args, Entry->ConfirmArgs[0]) != Length - 1) {
+              return EFI_ABORTED;
+            }
+            UniXNULog ("RAM install: one attempt");
+            Status = UniXNUBootEntry (ImageHandle, &Config, &BootCopy);
+            return Status;
+          }
+          '''
+          p.write_text(s)
+          PY
+          git diff --check
+          tail -42 Main.c
+
       - name: Check out uefi-uke with submodules
         uses: actions/checkout@v4
         with:
@@ -153,63 +206,15 @@ jobs:
           ../.venv-edk2/bin/python3 ./build_uefi.py -d uke -r "$BUILD_MODE"
           ls -lh BootShim/BootShim.bin "Build/ukePkg/${BUILD_MODE}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 
-      - name: Pack ANDROID! v4 UEFI boot image + SHA-256
-        env:
-          BUILD_MODE: ${{ inputs.build_mode || 'DEBUG' }}
+      - name: Export only compressed firmware, no flashable boot image
         run: |
           set -euo pipefail
-          mkdir -p out-uefi
-          python3 - "$BUILD_MODE" <<'PY'
-          import gzip, hashlib, pathlib, shutil, struct, subprocess, sys
-
-          mode = sys.argv[1]
-          uefi = pathlib.Path('uefi-uke')
-          bs = (uefi / 'BootShim/BootShim.bin').read_bytes()
-          fd = (uefi / f'Build/ukePkg/{mode}_CLANGPDB/FV/SILICIUM_UEFI.fd').read_bytes()
-          payload = gzip.compress(bs + fd, compresslevel=9)
-
-          # Append uke DTB from uefi-uke/Resources/DTBs/uke.dtb
-          dtb = b''
-          for cand in [
-              uefi / 'Resources/DTBs/uke.dtb',
-              uefi / 'Platforms/Xiaomi/ukePkg/DeviceTree/uke.dtb',
-          ]:
-              if cand.is_file():
-                  dtb = cand.read_bytes()
-                  print(f'Appending DTB: {cand} ({len(dtb)} B)')
-                  break
-          assert dtb, 'uke.dtb not found in uefi-uke/Resources/DTBs/uke.dtb'
-
-          # Pack spec-compliant Android boot v4 image (byte-for-byte identical header to mkbootimg v4)
-          kbytes = payload + dtb
-          boot_img = pathlib.Path('out-uefi/boot-uke-unified.img')
-          hdr = bytearray(4096)
-          hdr[0:8] = b'ANDROID!'
-          struct.pack_into('<IIII', hdr, 8, len(kbytes), 0, 0x1E0001AC, 1584)
-          struct.pack_into('<I', hdr, 40, 4)  # header_version = 4
-          pad = (4096 - (len(kbytes) % 4096)) % 4096
-          boot_img.write_bytes(bytes(hdr) + kbytes + bytes(pad))
-
-          raw = boot_img.read_bytes()
-          assert raw[:8] == b'ANDROID!', 'Packed UEFI image missing ANDROID! magic'
-          sha = hashlib.sha256(raw).hexdigest()
-          (pathlib.Path('out-uefi/boot-uke-unified.img.sha256')).write_text(
-              f'{sha}  boot-uke-unified.img\n', encoding='utf-8'
-          )
-          print(f'[OK] Packed {boot_img} ({len(raw):,} B) sha256={sha}')
-          PY
-          ls -lh out-uefi/
-
-      - name: Upload UEFI artifact
-        uses: actions/upload-artifact@v4
+          cd uefi-uke
+          cat BootShim/BootShim.bin Build/ukePkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd | gzip -9n > ../RAM-ONLY-ERASE-DATA.bin.gz
+          sha256sum ../RAM-ONLY-ERASE-DATA.bin.gz
+      - uses: actions/upload-artifact@v4
         with:
-          name: uke-uefi
-          path: |
-            out-uefi/boot-uke-unified.img
-            out-uefi/boot-uke-unified.img.sha256
+          name: RAM-ONLY-ERASE-DATA
+          path: RAM-ONLY-ERASE-DATA.bin.gz
+          retention-days: 1
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Clean up extracted UEFI binaries
-        if: always()
-        run: rm -rf uefi-uke/Binaries/uke
