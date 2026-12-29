@@ -82,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            if brew install cmake ninja; then break; fi
+            if (command -v cmake && command -v ninja) || brew install cmake ninja; then break; fi
             brew update --quiet || true
             sleep $((attempt * 10))
           done

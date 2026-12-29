@@ -59,7 +59,17 @@ jobs:
           git -C UniXNU-sm7675-common checkout -q "$sha"
 
       - name: Host tools
-        run: brew install openssl@3 ipsw
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ipsw-bin"
+          cd "$RUNNER_TEMP/ipsw-bin"
+          curl -fLsS --retry 3 https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o ipsw.tar.gz
+          echo "8aee35509bc6798878433923006f846156e83046a12965e37946c3c333e55ec1  ipsw.tar.gz" | shasum -a 256 -c -
+          tar -xzf ipsw.tar.gz
+          test -x ipsw
+          echo "$PWD" >> "$GITHUB_PATH"
+          command -v aea
+          openssl version
 
       - name: Fetch the macOS 27.3 OS member
         working-directory: UniXNU
