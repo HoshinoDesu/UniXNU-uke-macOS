@@ -67,6 +67,15 @@ jobs:
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 drivers/DarwinBoot
+          git -C drivers/DarwinBoot fetch --depth=1 origin 510e17dcaa750896677a03cbc8eea9a2cdc3616c
+          git -C drivers/DarwinBoot checkout --detach FETCH_HEAD
+          test "$(git -C drivers/DarwinBoot rev-parse HEAD)" = 510e17dcaa750896677a03cbc8eea9a2cdc3616c
+          patchfile="$PWD/../UniXNU-uke/patches/exp-16k/darwinboot-32mb-block.patch"
+          echo "0922b2e6e4af354a62ae356ce0c98f5892afa3cdd2b078de3b1f9a7db49373a9  $patchfile" | sha256sum -c -
+          git -C drivers/DarwinBoot apply --check "$patchfile"
+          git -C drivers/DarwinBoot apply "$patchfile"
+          git -C drivers/DarwinBoot diff --stat
+          grep -E '^#define BLOCK_SIZE +SIZE_32MB$' drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c
           cp -R drivers/DarwinBoot/DarwinBootPkg package/DarwinBootPkg
           ls -la package/DarwinBootPkg/Driver/DarwinBoot.inf
 
