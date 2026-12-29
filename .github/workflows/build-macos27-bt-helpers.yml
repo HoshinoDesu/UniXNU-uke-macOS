@@ -1,56 +1,164 @@
-name: Build macOS 27.3 Bluetooth Helpers (BlueTool + QcaBTType0.dylib)
-
+name: uke macOS 27.3 runtime
 on:
-  push:
-    branches: [bluetooth-on-macos]
-    paths: ['.github/workflows/build-macos27-bt-helpers.yml']
   workflow_dispatch:
-    inputs:
-      qca_bt_repo:
-        description: QcaBluetooth repo
-        default: Allenwdk/QcaBluetooth
-        required: true
-      qca_bt_ref:
-        description: QcaBluetooth ref/commit
-        default: a84d7d3117af0e8d723ce7350d247fbec3939a25
-        required: true
-
+permissions:
+  contents: read
 jobs:
-  build:
-    runs-on: macos-15
+  userland:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
-      - name: Select Xcode
-        run: |
-          for x in /Applications/Xcode_16*.app /Applications/Xcode.app; do
-            if [ -d "$x/Contents/Developer" ]; then
-              sudo xcode-select -s "$x/Contents/Developer"
-              break
-            fi
-          done
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-path
-
-      - name: Clone QcaBluetooth
-        run: |
-          git clone "https://github.com/${{ inputs.qca_bt_repo || 'Allenwdk/QcaBluetooth' }}.git" qca-bt
-          git -C qca-bt checkout "${{ inputs.qca_bt_ref || 'a84d7d3117af0e8d723ce7350d247fbec3939a25' }}"
-
-      - name: Build signed BlueTool and QcaBTType0.dylib for macOS 27.3
-        run: |
-          mkdir -p out
-          python3 qca-bt/tools/build-bluetool.py --output out --os macos27
-          python3 qca-bt/tools/build-type0.py --output out --os macos27
-          ls -la out/
-          cat out/report.json
-          cat out/type0-report.json
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: macos27-bt-helpers
-          path: |
-            out/BlueTool
-            out/QcaBTType0.dylib
-            out/com.apple.BlueTool.plist
-            out/report.json
-            out/type0-report.json
+          path: UniXNU-uke
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-sheng
+          ref: 1dea4c6533b7d178e31292dac2dd1970ceebf487
+          path: sheng
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU-Updater
+          ref: 2a1298ec0544614a019603ec1be316e829f95bb1
+          path: updater
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/TurnipDarwinWSI
+          ref: 33896371c31ceed42fc41846893bfc2f7c26e0b3
+          path: vk
+          persist-credentials: false
+      - name: Build board utilities, matching audio HAL and updater
+        run: |
+          set -euo pipefail
+          cmp sheng/package/ShengAudioAbi.h UniXNU-uke/package/ShengAudioAbi.h
+          python3 sheng/scripts/build-sheng-audio-hal.py out/audio arm64e-apple-macos27.0
+          mkdir -p out/bin
+          (
+            cd UniXNU-uke
+            clang -arch arm64 -O2 -fobjc-arc -framework Foundation -framework IOKit -framework CoreGraphics tools/rotationsync/uke-rotationsync.m -o ../out/bin/uke-rotationsync
+            clang -arch arm64 -O2 -Wall -Wextra -Ipackage/minimal-applesep -framework IOKit -framework CoreFoundation tools/sep/uke_sep_tool.c -o ../out/bin/uke-sep-tool
+            clang -arch arm64 -O2 -Wall -Wextra -pthread -framework IOKit -framework CoreFoundation -Ipackage tools/gunyah/uke-vmm.c -o ../out/bin/uke-vmm
+          )
+          make -C vk
+          cp vk/libvulkan_uke_wsi.dylib vk/icd/turnip_darwin_wsi_icd.json out/
+          bash updater/scripts/build-macos.sh
+          cp -R "updater/build/UniXNU Updater.app" out/
+          for file in out/bin/* out/*.dylib out/audio/*.driver out/*.app; do
+            codesign -f -s - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+          done
+          tar -czf tools.tar.gz -C out .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uke-postinstall
+          path: tools.tar.gz
+          retention-days: 3
+  bluetooth:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+
+      - name: Check out UniXNU (macos)
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: daafee36c6f16d3d0734cf403170e074755ea6cb
+          path: UniXNU
+          submodules: false
+
+      - name: Fetch only the packed disk format used by the Data builder
+        working-directory: UniXNU
+        run: git submodule update --init --depth 1 drivers/DarwinBoot
+
+      - name: Check out the SM7675 SoC layer (feeds.toml sibling source)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > /tmp/sm7675.txt
+          import tomllib
+          d = tomllib.load(open('UniXNU-uke/feeds.toml', 'rb'))
+          s = next(x for x in d['source'] if x['name'] == 'sm7675')
+          print(s['git'])
+          print(s['commit'])
+          PY
+          url=$(sed -n 1p /tmp/sm7675.txt)
+          sha=$(sed -n 2p /tmp/sm7675.txt)
+          git init -q UniXNU-sm7675-common
+          git -C UniXNU-sm7675-common remote add origin "$url"
+          git -C UniXNU-sm7675-common fetch -q --depth 1 origin "$sha" || git -C UniXNU-sm7675-common fetch -q origin
+          git -C UniXNU-sm7675-common checkout -q "$sha"
+
+      - name: Host tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ipsw-bin"
+          cd "$RUNNER_TEMP/ipsw-bin"
+          curl -fLsS --retry 3 https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o ipsw.tar.gz
+          echo "8aee35509bc6798878433923006f846156e83046a12965e37946c3c333e55ec1  ipsw.tar.gz" | shasum -a 256 -c -
+          tar -xzf ipsw.tar.gz
+          test -x ipsw
+          echo "$PWD" >> "$GITHUB_PATH"
+          command -v aea
+          openssl version
+
+      - name: Fetch the macOS 27.3 OS member
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          ./unixnu ipsw fetch OS -D ../UniXNU-uke --local-module "soc:sm7675=$GITHUB_WORKSPACE/UniXNU-sm7675-common" | tee /tmp/os-member.txt
+
+      - name: Build version-matched macOS Bluetooth service
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          OS=$(tail -1 /tmp/os-member.txt)
+          case "$OS" in
+            *.aea)
+              PLAIN=$(PYTHONPATH=scripts python3 -c 'import pathlib,sys; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(pathlib.Path(sys.argv[1])))' "$OS" | tail -1)
+              rm -f "$OS"
+              OS="$PLAIN"
+              ;;
+          esac
+          test -f "$OS"
+          mkdir -p "$RUNNER_TEMP/os"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/os" "$OS"
+          trap 'hdiutil detach "$RUNNER_TEMP/os"' EXIT
+          test -f "$RUNNER_TEMP/os/usr/sbin/bluetoothd"
+          python3 ../UniXNU-uke/drivers/QcaBluetooth/tools/build-userland.py runtime --os macos27 --bluetoothd "$RUNNER_TEMP/os/usr/sbin/bluetoothd"
+          echo 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUQvekNDQW1lZ0F3SUJBZ0lVZEs2UzV3eWlYY2ZIbTBuby9uRnVWVWZ2Q2RVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0R6RU5NQXNHQTFVRUF3d0VjMlZsWkRBZUZ3MHlOakV5TWpreU1ERXlNekphRncweU56QXhNamd5TURFeQpNekphTUE4eERUQUxCZ05WQkFNTUJITmxaV1F3Z2dHaU1BMEdDU3FHU0liM0RRRUJBUVVBQTRJQmp3QXdnZ0dLCkFvSUJnUUNOUDhyYlc3d2xwbkdLUStSSjZVM0p5N2RFOUFuUG9Ycko5NmN6U1RybWRzc2liYXpMSnBSUVVKa2oKRk9TK0JvNnkyNVNDVUtTLzI0VnJieDB5OFByeFNabUw3dlNzNGZqT0hhSHUyUzdHdnZoUkxyc1JPdmQyRkI3cwpaR3pnSjc4TVRjZE1MMTNVRzZwYjZKTTZLbEVIS0dsZTcvMlY4L0VhUHg5ODlwR2dPKzVXRXhTNERpN3ZLTnFKClJJZzVwVyszQ2dyaDh5VUUrZkozNWlJVGU2NDlMRk16RlNWUEcrdVdLZ005aUFZRjM4SUt4ZXo5ek1aSWU2QmcKT0hwR0FYRUsyNW4zNkVyQkJTOEU2OWhhMmhMSFpLYkdtSXpDeHY3TDRDQ3M2a2RYZ3ZpbzEvc2JkZ2xkRUJWVwpmYS9GdENQRWNhbWR5NmtWelBWYVloaWJvV1gzMUN4aWllK0xxMVByemlkT2pKbHlNY0owOHo0Z1haSEJUV0hsClA4djdZWVJmTTBkZEZNMXVaTlNlU1pkQ3pnVmhPNEFsTWZZRlBqSElmeVJQb25vejZmRDM1OFBYbHhOcE81VEIKTVlITVlZZjRqckdScThQWVdjUTArUzZ3Yi94KzU1dTlZRTBtZFgwaW1RUElPZ0s5WTRJdVg2YUtrVDFXZ1R3bgpoTGIvNS9VQ0F3RUFBYU5UTUZFd0hRWURWUjBPQkJZRUZQOE42eEs5anVoeXVIMGtZVC8rcDRuUHlkZVFNQjhHCkExVWRJd1FZTUJhQUZQOE42eEs5anVoeXVIMGtZVC8rcDRuUHlkZVFNQThHQTFVZEV3RUIvd1FGTUFNQkFmOHcKRFFZSktvWklodmNOQVFFTEJRQURnZ0dCQUVSZDVEVWphMTBFOEoxTmtCeVJuSWpBSGNES1BwM25LaDBXYTJCTgo3VHFOcHlXZUlNN1FudVdLVzhma2tDRTFydDFDU2hlUk45cTdJaXNnbzJaVm14OGFoU3NVVTZUL3JTWk9PK0NlCnlteVZNRDQ1dU1vYTYvREtSNnhPc3U3OFlQZGFZYkhiWG1PbnVFeXpmc09xdkRWamdvOFFFT0lmeDZQNDFrV28KY0F2bW0xdjNHa2t0Uk93RkNjNnJHMnpHNkp5ZlQydERwVW1rdzlPSzJLdGx5bTM4ZTlEN0ZkNHh1Tkc3cFVwZQpRQUlaUGZwcUs5alVpc0kzSW1ncTU5Z0dEUjk3N0V1dytTaG5qYlgrUGx1V1JEVDU4ZmpkcU1SSVhYRFNGdk1KCnZaUHRkZ0lSb3pzaXpITTJuQndpc0FRSUhPeUU1dUNJL2FXNmk5b2ZGaDFRM0dTRGpsZzUxTzk4RGNNZ3dsTTAKTFJ3SkZVVUxyUzZIdTBwQnVhdDlzTnlvMkJLcUtiV3oyaWt1MWZVVjJDR0NNaHhrMytaY0dYT2dGMS9kNDlOLwoxNVhlbGZ5OXZ2UE1BZmhQdXp0M0RvUm1iMFA4dVc4dDRmQ3JHcUs0MTZkTWhlL1V2UGwrTC91Y25rNlVHREg2CkQxY1JBU0l3YWd3aFZ0V045N05LUU9xU2p3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=' | base64 -D > recipient.pem
+          tar -czf - -C runtime bin lib config report.json | "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-cbc -outform DER -out bluetooth.cms recipient.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-bluetooth
+          path: UniXNU/bluetooth.cms
+          retention-days: 2
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: UniXNU-uke/.cache/firmware
+          key: uke-xiaomi-firmware-UniXNU-uke-v3-cn
+          fail-on-cache-miss: true
+      - run: |
+          set -euo pipefail
+          echo 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUQvekNDQW1lZ0F3SUJBZ0lVZEs2UzV3eWlYY2ZIbTBuby9uRnVWVWZ2Q2RVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0R6RU5NQXNHQTFVRUF3d0VjMlZsWkRBZUZ3MHlOakV5TWpreU1ERXlNekphRncweU56QXhNamd5TURFeQpNekphTUE4eERUQUxCZ05WQkFNTUJITmxaV1F3Z2dHaU1BMEdDU3FHU0liM0RRRUJBUVVBQTRJQmp3QXdnZ0dLCkFvSUJnUUNOUDhyYlc3d2xwbkdLUStSSjZVM0p5N2RFOUFuUG9Ycko5NmN6U1RybWRzc2liYXpMSnBSUVVKa2oKRk9TK0JvNnkyNVNDVUtTLzI0VnJieDB5OFByeFNabUw3dlNzNGZqT0hhSHUyUzdHdnZoUkxyc1JPdmQyRkI3cwpaR3pnSjc4TVRjZE1MMTNVRzZwYjZKTTZLbEVIS0dsZTcvMlY4L0VhUHg5ODlwR2dPKzVXRXhTNERpN3ZLTnFKClJJZzVwVyszQ2dyaDh5VUUrZkozNWlJVGU2NDlMRk16RlNWUEcrdVdLZ005aUFZRjM4SUt4ZXo5ek1aSWU2QmcKT0hwR0FYRUsyNW4zNkVyQkJTOEU2OWhhMmhMSFpLYkdtSXpDeHY3TDRDQ3M2a2RYZ3ZpbzEvc2JkZ2xkRUJWVwpmYS9GdENQRWNhbWR5NmtWelBWYVloaWJvV1gzMUN4aWllK0xxMVByemlkT2pKbHlNY0owOHo0Z1haSEJUV0hsClA4djdZWVJmTTBkZEZNMXVaTlNlU1pkQ3pnVmhPNEFsTWZZRlBqSElmeVJQb25vejZmRDM1OFBYbHhOcE81VEIKTVlITVlZZjRqckdScThQWVdjUTArUzZ3Yi94KzU1dTlZRTBtZFgwaW1RUElPZ0s5WTRJdVg2YUtrVDFXZ1R3bgpoTGIvNS9VQ0F3RUFBYU5UTUZFd0hRWURWUjBPQkJZRUZQOE42eEs5anVoeXVIMGtZVC8rcDRuUHlkZVFNQjhHCkExVWRJd1FZTUJhQUZQOE42eEs5anVoeXVIMGtZVC8rcDRuUHlkZVFNQThHQTFVZEV3RUIvd1FGTUFNQkFmOHcKRFFZSktvWklodmNOQVFFTEJRQURnZ0dCQUVSZDVEVWphMTBFOEoxTmtCeVJuSWpBSGNES1BwM25LaDBXYTJCTgo3VHFOcHlXZUlNN1FudVdLVzhma2tDRTFydDFDU2hlUk45cTdJaXNnbzJaVm14OGFoU3NVVTZUL3JTWk9PK0NlCnlteVZNRDQ1dU1vYTYvREtSNnhPc3U3OFlQZGFZYkhiWG1PbnVFeXpmc09xdkRWamdvOFFFT0lmeDZQNDFrV28KY0F2bW0xdjNHa2t0Uk93RkNjNnJHMnpHNkp5ZlQydERwVW1rdzlPSzJLdGx5bTM4ZTlEN0ZkNHh1Tkc3cFVwZQpRQUlaUGZwcUs5alVpc0kzSW1ncTU5Z0dEUjk3N0V1dytTaG5qYlgrUGx1V1JEVDU4ZmpkcU1SSVhYRFNGdk1KCnZaUHRkZ0lSb3pzaXpITTJuQndpc0FRSUhPeUU1dUNJL2FXNmk5b2ZGaDFRM0dTRGpsZzUxTzk4RGNNZ3dsTTAKTFJ3SkZVVUxyUzZIdTBwQnVhdDlzTnlvMkJLcUtiV3oyaWt1MWZVVjJDR0NNaHhrMytaY0dYT2dGMS9kNDlOLwoxNVhlbGZ5OXZ2UE1BZmhQdXp0M0RvUm1iMFA4dVc4dDRmQ3JHcUs0MTZkTWhlL1V2UGwrTC91Y25rNlVHREg2CkQxY1JBU0l3YWd3aFZ0V045N05LUU9xU2p3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=' | base64 -d > recipient.pem
+          cd UniXNU-uke/.cache/firmware/qca
+          sha256sum msbtfw12.mbn msbtfw12.tlv msnv12.bin
+          tar -czf - msbtfw12.mbn msbtfw12.tlv msnv12.bin | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out "$GITHUB_WORKSPACE/qca.cms" "$GITHUB_WORKSPACE/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-qca
+          path: qca.cms
+          retention-days: 2
