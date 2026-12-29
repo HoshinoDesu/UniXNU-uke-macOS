@@ -74,6 +74,19 @@ jobs:
           git -C mesa apply "$PWD/UniXNU-uke/patches/mesa/0001-ir3-spill-sparse-next-use-distance.patch"
           git -C mesa status -s
 
+      - name: Install Intel macOS Mesa tools from conda-forge
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2
+        with:
+          environment-name: mesa-tools
+          micromamba-root-path: ${{ runner.temp }}/mamba
+          create-args: >-
+            -c conda-forge
+            bison=3.8.2
+            flex=2.6.4
+            glslang
+          init-shell: none
+          generate-run-shell: false
+          cache-environment: false
       - name: Install build dependencies (LLVM, ninja, bison, flex, glslang, meson/mako/pyyaml, Rust rust-src)
         run: |
           set -x
@@ -86,14 +99,12 @@ jobs:
           python3 -m venv .venv-nmv2
           .venv-nmv2/bin/pip install --only-binary=:all: ninja meson mako pyyaml packaging setuptools
           echo "$PWD/.venv-nmv2/bin" >> "$GITHUB_PATH"
-          if [ -x "${CONDA:-/nonexistent}/bin/conda" ]; then
-            "$CONDA/bin/conda" create -y -p "$RUNNER_TEMP/mesa-tools" --override-channels -c conda-forge bison flex glslang
-            echo "$RUNNER_TEMP/mesa-tools/bin" >> "$GITHUB_PATH"
-          else
-            brew install --force-bottle bison flex glslang
-            echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-            echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
-          fi
+          tools="$RUNNER_TEMP/mamba/envs/mesa-tools/bin"
+          "$tools/bison" --version
+          "$tools/flex" --version
+          if [ ! -x "$tools/glslangValidator" ]; then ln -s glslang "$tools/glslangValidator"; fi
+          "$tools/glslangValidator" --version
+          echo "$tools" >> "$GITHUB_PATH"
           rustc --version
           cargo --version
 
