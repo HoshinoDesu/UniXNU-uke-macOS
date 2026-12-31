@@ -24,7 +24,7 @@ jobs:
           p = Path('scripts/build-compat.py')
           s = p.read_text(encoding='utf-8')
           assert "'iphoneos'" in s
-          p.write_text(s.replace("'iphoneos'", "'macosx'"), encoding='utf-8')
+          p.write_text(s.replace("'iphoneos'", "'macosx'").replace('arm64-ios, arm64e-ios', 'arm64-macos, arm64e-macos'), encoding='utf-8')
           PY
           git diff --exit-code -- compat anisetted sapd nacd
           python3 scripts/build-compat.py --output build/compat-sdk-diagnostic --target arm64e-apple-macos15.0 --pagesize 16384
