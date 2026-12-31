@@ -26,7 +26,10 @@ env:
 
 jobs:
   nativemetal-v2:
-    runs-on: macos-latest
+    runs-on: xcode-27
+    env:
+      HOMEBREW_NO_BOTTLE_SOURCE_FALLBACK: "1"
+      PIP_ONLY_BINARY: ":all:"
     timeout-minutes: 60
     steps:
       - name: Check out device repository
@@ -78,7 +81,7 @@ jobs:
         run: |
           set -x
           for attempt in 1 2 3; do
-            if brew install llvm ninja bison flex glslang; then break; fi
+            if brew install --force-bottle llvm ninja bison flex glslang; then break; fi
             brew update --quiet || true
             sleep $((attempt * 10))
           done
