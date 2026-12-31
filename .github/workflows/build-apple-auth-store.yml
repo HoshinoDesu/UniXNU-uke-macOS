@@ -86,14 +86,13 @@ jobs:
           ref: ${{ inputs.auth_store_ref || 'refs/pull/12/head' }}
           path: AppleAuthStore
 
-      - name: Install build dependencies (cmake, ninja, pkg-config)
+      - name: Verify preinstalled cmake, ninja, pkg-config
+        timeout-minutes: 2
         run: |
           set -euo pipefail
-          for attempt in 1 2 3; do
-            if brew install cmake ninja pkg-config; then break; fi
-            brew update --quiet || true
-            sleep $((attempt * 10))
-          done
+          command -v cmake
+          command -v ninja
+          command -v pkg-config
           cmake --version
           ninja --version
           pkg-config --version
