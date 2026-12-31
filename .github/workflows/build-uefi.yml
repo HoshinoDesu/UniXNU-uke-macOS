@@ -141,7 +141,7 @@ jobs:
           grep -F 'PcdUkeUsbHandoff|1' "$file"
           grep -F 'PcdUkeUsbSnapshot|0' "$file"
           git diff -- "$file"
-      - name: Apply uke PR 7 board changes and keep fault details visible
+      - name: Apply uke PR 7 native buttons and board compatibility
         working-directory: uefi-uke
         run: |
           set -euo pipefail
@@ -165,29 +165,6 @@ jobs:
           lines.insert(5,'!endif\n')
           lines.insert(1,'!if $(UKE_VENDOR_HW) == 1\n')
           f.write_text(''.join(lines))
-          f=Path('Resources/MuPatches/Cpu-Exception-Persist.patch')
-          t=f.read_text()
-          key='+  UkePramResetIfAsked ();'
-          extra=r'''  {
-              EFI_SYSTEM_CONTEXT_AARCH64 *Regs;
-              UKE_PRAM_CRASH             *Record;
-
-              Regs = SystemContext.SystemContextAArch64;
-              Record = (UKE_PRAM_CRASH *)(UINTN)(UKE_PRAM_BASE + UKE_PRAM_CRASH_OFFSET);
-              CharCount = AsciiSPrint (Buffer, sizeof (Buffer), "\nUKE fault PC=%lx LR=%lx FAR=%lx ESR=%lx\n", Regs->ELR, Regs->LR, Regs->FAR, Regs->ESR);
-              SerialPortWrite ((UINT8 *)Buffer, CharCount);
-              CharCount = AsciiSPrint (Buffer, sizeof (Buffer), "X0=%lx X1=%lx X8=%lx X19=%lx X20=%lx X21=%lx X22=%lx\n", Regs->X0, Regs->X1, Regs->X8, Regs->X19, Regs->X20, Regs->X21, Regs->X22);
-              SerialPortWrite ((UINT8 *)Buffer, CharCount);
-              if (((UkePramFlags () & UKE_PRAM_FLAG_EXCEPTION) != 0) && (Record->Magic == UKE_PRAM_CRASH_MAGIC) && (Record->Elr == Regs->ELR) && (Record->ImageBase != 0)) {
-                CharCount = AsciiSPrint (Buffer, sizeof (Buffer), "UKE image %a base=%lx offset=%lx\n", Record->Image, Record->ImageBase, Record->ImageOffset);
-                SerialPortWrite ((UINT8 *)Buffer, CharCount);
-              }
-            }'''.splitlines()
-          assert t.count(key)==1 and t.count('@@ -435,6 +722,17 @@')==1
-          t=t.replace('@@ -435,6 +722,17 @@',f'@@ -435,6 +722,{17+len(extra)} @@')
-          f.write_text(t.replace(key,''.join('+'+s+'\n' for s in extra)+key))
-
-
           PY
           git diff --stat
       - name: Build uke UEFI (BootShim + SILICIUM_UEFI.fd)
