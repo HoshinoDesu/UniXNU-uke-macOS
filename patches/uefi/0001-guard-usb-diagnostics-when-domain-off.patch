@@ -22,7 +22,38 @@
    Ctrl0     = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_UTMI_CTRL0);
    Ctrl5     = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_UTMI_CTRL5);
    Common0   = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_CTRL_COMMON0);
-@@ -804,7 +819,8 @@
+@@ -558,7 +573,14 @@
+   {
+     UINT32 AxiCfg   = MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_CBCR_AXI_CFG_NOC);
+     UINT32 AxiAggre = MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_CBCR_AXI_AGGRE);
+-    UINT32 Qs       = MmioRead32 (UKE_QUD_DWC3_BASE + UKE_QUD_QSCRATCH_HS_PHY_CTRL);
++    UINT32 Qs;
++
++    // QSCRATCH traffic also needs the two indicated AXI branches.
++    if (((AxiCfg | AxiAggre) & UKE_QUD_CBCR_CLK_OFF) != 0) {
++      Log ("UKE-AXI: QSCRATCH diagnostics skipped (AXI branch halted)");
++      return;
++    }
++    Qs = MmioRead32 (UKE_QUD_DWC3_BASE + UKE_QUD_QSCRATCH_HS_PHY_CTRL);
+ 
+     Log (
+          "UKE-AXI: cfg_noc=%08x halted=%u aggre=%08x halted=%u",
+@@ -708,7 +730,13 @@
+              );
+       }
+ 
+-      for (Word = 0; Word < UKE_QUD_QMP_OFFSET_COUNT; Word++) {
++      // The two SuperSpeed branches are not required for eUSB2. Skip
++      // optional QMP inspection when either it or its PIPE clock is gated.
++      if (((Cbcr[3] | Cbcr[4] |
++            MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_CBCR_PIPE_CLK)) &
++           UKE_QUD_CBCR_CLK_OFF) != 0) {
++        Log ("UKE-QMP: diagnostic skipped (SuperSpeed clock halted)");
++      } else for (Word = 0; Word < UKE_QUD_QMP_OFFSET_COUNT; Word++) {
+         if (mQudQmpOffset[Word] == 0xFFFF) {
+           Log ("UKE-QMP: [%u] absent in qcom,qmp-phy-reg-offset", (UINTN)Word);
+           continue;
+@@ -804,7 +832,8 @@
         Cbcr[0], Cbcr[1], Cbcr[2], Cbcr[3], Cbcr[4]
         );
  
@@ -32,7 +63,7 @@
    ClocksRunning = 0;
    for (Index = 0; Index < UKE_QUD_CBCR_REQUIRED; Index++) {
      if ((Cbcr[Index] & UKE_QUD_CBCR_CLK_OFF) == 0) {
-@@ -821,14 +837,8 @@
+@@ -821,14 +850,8 @@
           (UINTN)UKE_QUD_CBCR_REQUIRED
           );
  
@@ -49,3 +80,60 @@
    }
  
    Gsnpsid = MmioRead32 (UKE_QUD_DWC3_BASE + UKE_QUD_DWC3_GSNPSID);
+@@ -887,6 +910,28 @@
+   )
+ {
+   UINT32  Dctl;
++  UINT32  Bcr;
++  UINT32  Gdscr;
++  UINT32  CfgGdscr;
++  UINTN   Index;
++
++  // ReadyToBoot is not a valid power-state guarantee at ExitBootServices:
++  // vendor timers can gate the domain again. Re-read the always-on GCC
++  // registers; no DWC3 read/write unless the core is still accessible.
++  Bcr      = MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_BCR);
++  Gdscr    = MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_GDSCR);
++  CfgGdscr = MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_CFG_GDSCR);
++  if (((CfgGdscr & UKE_QUD_CFG_GDSCR_POWER_UP_COMPLETE) == 0) ||
++      ((Gdscr & UKE_QUD_GDSCR_PWR_ON) == 0) ||
++      ((Bcr & 1U) != 0)) {
++    return;
++  }
++  for (Index = 0; Index < UKE_QUD_CBCR_REQUIRED; Index++) {
++    if ((MmioRead32 (UKE_QUD_GCC_BASE + mQudCbcrOffset[Index]) &
++         UKE_QUD_CBCR_CLK_OFF) != 0) {
++      return;
++    }
++  }
+ 
+   Dctl = MmioRead32 (UKE_QUD_DWC3_BASE + UKE_QUD_DWC3_DCTL);
+   if ((Dctl & UKE_QUD_DCTL_RUN_STOP) != 0) {
+--- a/Platforms/Xiaomi/ukePkg/Drivers/UkeProgressDxe/UkeProgressDxe.c
++++ b/Platforms/Xiaomi/ukePkg/Drivers/UkeProgressDxe/UkeProgressDxe.c
+@@ -191,6 +191,7 @@
+ {
+   UINT32  Cbcr[5];
+   UINT32  Bcr;
++  UINT32  Gdscr;
+   UINT32  CfgGdscr;
+   UINTN   Index;
+   UINTN   Running;
+@@ -200,6 +201,7 @@
+   }
+ 
+   Bcr      = MmioRead32 (UKE_GCC_BASE + UKE_GCC_BCR);
++  Gdscr    = MmioRead32 (UKE_GCC_BASE + UKE_GCC_GDSCR);
+   CfgGdscr = MmioRead32 (UKE_GCC_BASE + UKE_GCC_CFG_GDSCR);
+ 
+   Running = 0;
+@@ -224,7 +226,8 @@
+     Running
+     ));
+ 
+-  if (((CfgGdscr & (1U << 16)) == 0) || ((Bcr & 1U) != 0) || (Running < 3)) {
++  if (((CfgGdscr & (1U << 16)) == 0) || ((Gdscr & (1U << 31)) == 0) ||
++      ((Bcr & 1U) != 0) || (Running < 3)) {
+     DEBUG ((DEBUG_WARN, "UKE-GCC: DWC3 not readable yet, window left untouched\n"));
+     return;
+   }
