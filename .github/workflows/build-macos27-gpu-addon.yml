@@ -67,7 +67,7 @@ jobs:
       - name: Build macOS 27.3 arm64e startup and desktop helpers
         run: |
           python3 - <<'PY'
-          import importlib.util, json, plistlib, tempfile
+          import importlib.util, json, tempfile
           from pathlib import Path
           spec = importlib.util.spec_from_file_location('build_boot_runtime', 'scripts/build-boot-runtime.py')
           bbr = importlib.util.module_from_spec(spec)
@@ -87,30 +87,6 @@ jobs:
               tmpl.mkdir()
               (tmpl / '.skipbuddy').write_bytes(b'\n')
 
-              jobs = work / 'desktop-jobs'
-              jobs.mkdir()
-              command = (
-                  "source='/Library/GPUBundles/Shader Cache.app'; "
-                  '[ -d "$source" ] || source=\'/private/var/ngpu/Applications/Shader Cache.app\'; '
-                  "destination='/Applications/Shader Cache.app'; "
-                  '[ -d "$source" ] || exit 0; /bin/mkdir -p /Applications; '
-                  'if [ -L "$destination" ] || [ ! -e "$destination" ]; then '
-                  '/bin/ln -sfn "$source" "$destination"; fi'
-              )
-              (jobs / 'org.unixnu.shader-cache.install.plist').write_bytes(
-                  plistlib.dumps(
-                      dict(Label='org.unixnu.shader-cache.install', RunAtLoad=True, ProgramArguments=['/bin/sh', '-c', command]),
-                      fmt=plistlib.FMT_XML,
-                  )
-              )
-              (jobs / 'org.unixnu.icon-cache.generation.plist').write_bytes(
-                  plistlib.dumps(bbr.icon_cache_job(), fmt=plistlib.FMT_XML)
-              )
-
-              manual = work / 'desktop-share'
-              manual.mkdir()
-              (manual / 'manual-session').write_text('1\n')
-
               final_addon = out_dir / 'gpuaddon-macos27.bin'
               bbr.script(
                   'addon-add-dir.py',
@@ -118,10 +94,6 @@ jobs:
                   final_addon,
                   'Library/User Template/Non_localized',
                   tmpl,
-                  'Library/LaunchDaemons',
-                  jobs,
-                  'test/share',
-                  manual,
               )
               hashes = bbr.addon_hashes(final_addon, work / 'verify')
 
