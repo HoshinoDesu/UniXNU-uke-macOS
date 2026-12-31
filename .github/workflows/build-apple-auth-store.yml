@@ -67,7 +67,7 @@ env:
 
 jobs:
   apple-auth-store:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     env:
       HOMEBREW_NO_BOTTLE_SOURCE_FALLBACK: "1"
       PIP_ONLY_BINARY: ":all:"
@@ -182,6 +182,7 @@ jobs:
 
           p_mm = Path('compat/AppleAuthStoreCompat.mm')
           sm = p_mm.read_text(encoding='utf-8')
+          sm = sm.replace('#import <Foundation/Foundation.h>', '#import <Foundation/Foundation.h>\nstatic id rw_dict_get_key_ci(NSDictionary *dict, NSString *key);', 1)
           if '#include <ifaddrs.h>' not in sm:
               sm = '#include <ifaddrs.h>\n#include <net/if_dl.h>\n' + sm
           anchor = '\tconst char *pn = getprogname();\n\tif (pn != NULL && *pn != \'\\0\') {\n\t\tstrlcpy(g_proc, pn, sizeof(g_proc));\n\t}\n'
