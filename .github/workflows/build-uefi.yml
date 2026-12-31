@@ -67,6 +67,14 @@ jobs:
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 drivers/DarwinBoot
+          # UKE's native 16 KiB ADT uses the author's r16-uke window/exclusions
+          # and loader-input handoff. The core gitlink points at older main,
+          # which lacks those implementations. Pin the hardware-proven r16 tip.
+          git -C drivers/DarwinBoot fetch --depth 1 origin 510e17dcaa750896677a03cbc8eea9a2cdc3616c
+          git -C drivers/DarwinBoot checkout --detach FETCH_HEAD
+          test "$(git -C drivers/DarwinBoot rev-parse HEAD)" = "510e17dcaa750896677a03cbc8eea9a2cdc3616c"
+          test -s drivers/DarwinBoot/DarwinBootPkg/Driver/MemoryWindow.h
+          test -s drivers/DarwinBoot/DarwinBootPkg/Driver/LoaderInputs.h
           cp -R drivers/DarwinBoot/DarwinBootPkg package/DarwinBootPkg
           ls -la package/DarwinBootPkg/Driver/DarwinBoot.inf
 
