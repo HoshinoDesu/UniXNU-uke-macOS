@@ -59,7 +59,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: TongHuaQWQ/UniXNU
-          ref: macos
+          ref: daafee36c6f16d3d0734cf403170e074755ea6cb
           path: UniXNU
 
       - name: Init DarwinBoot submodule (DarwinBootPkg)
@@ -75,6 +75,11 @@ jobs:
           test "$(git -C drivers/DarwinBoot rev-parse HEAD)" = "510e17dcaa750896677a03cbc8eea9a2cdc3616c"
           test -s drivers/DarwinBoot/DarwinBootPkg/Driver/MemoryWindow.h
           test -s drivers/DarwinBoot/DarwinBootPkg/Driver/LoaderInputs.h
+          # XNU maps its first instructions in 32 MiB L2 blocks with 16 KiB pages.
+          # Match the virtual base offset when selecting the physical window.
+          patchfile="$PWD/../UniXNU-uke/patches/exp-16k/darwinboot-32mb-block.patch"
+          git -C drivers/DarwinBoot apply "$patchfile"
+          grep -E '^#define BLOCK_SIZE +SIZE_32MB$' drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c
           cp -R drivers/DarwinBoot/DarwinBootPkg package/DarwinBootPkg
           ls -la package/DarwinBootPkg/Driver/DarwinBoot.inf
 
