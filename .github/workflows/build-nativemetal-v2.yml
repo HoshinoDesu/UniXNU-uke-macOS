@@ -26,7 +26,7 @@ env:
 
 jobs:
   nativemetal-v2:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     env:
       HOMEBREW_NO_BOTTLE_SOURCE_FALLBACK: "1"
       PIP_ONLY_BINARY: ":all:"
@@ -85,6 +85,7 @@ jobs:
             brew update --quiet || true
             sleep $((attempt * 10))
           done
+          command -v glslangValidator || exit 1
           echo "$(brew --prefix llvm@20)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
