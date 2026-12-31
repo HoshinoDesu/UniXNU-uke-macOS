@@ -74,19 +74,46 @@ jobs:
           git -C mesa apply "$PWD/UniXNU-uke/patches/mesa/0001-ir3-spill-sparse-next-use-distance.patch"
           git -C mesa status -s
 
-      - name: Install build dependencies (LLVM, ninja, bison, flex, glslang, meson/mako/pyyaml, Rust rust-src)
+      - name: Install prebuilt Intel macOS generator tools
+        id: generator-tools
+        timeout-minutes: 15
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        with:
+          micromamba-version: '2.10.0-1'
+          environment-name: nmv2-tools
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          create-args: >-
+            bison=3.8.2
+            flex=2.6.4
+            glslang=16.7.0
+          init-shell: none
+          cache-environment: false
+      - name: Verify generator tools and configure preinstalled LLVM
+        timeout-minutes: 5
+        env:
+          TOOL_PREFIX: ${{ steps.generator-tools.outputs.environment-path }}
         run: |
-          set -x
-          for attempt in 1 2 3; do
-            if brew install bison flex glslang; then break; fi
-            brew update --quiet || true
-            sleep $((attempt * 10))
-          done
+          set -euxo pipefail
+          test -n "$TOOL_PREFIX"
+          "$TOOL_PREFIX/bin/bison" --version
+          "$TOOL_PREFIX/bin/flex" --version
+          if [ -x "$TOOL_PREFIX/bin/glslangValidator" ]; then
+            "$TOOL_PREFIX/bin/glslangValidator" --version
+          else
+            "$TOOL_PREFIX/bin/glslang" --version
+            ln -s glslang "$TOOL_PREFIX/bin/glslangValidator"
+          fi
           test -x "$(brew --prefix llvm@20)/bin/llvm-objcopy"
           "$(brew --prefix llvm@20)/bin/llvm-objcopy" --version
           echo "$(brew --prefix llvm@20)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          echo "$TOOL_PREFIX/bin" >> "$GITHUB_PATH"
+      - name: Install Python build tools and Rust source
+        timeout-minutes: 15
+        run: |
+          set -euxo pipefail
           python3 -m venv .venv-nmv2
           .venv-nmv2/bin/pip install --quiet --upgrade pip meson mako pyyaml packaging setuptools
           echo "$PWD/.venv-nmv2/bin" >> "$GITHUB_PATH"
