@@ -1,0 +1,51 @@
+--- a/Platforms/Xiaomi/ukePkg/Drivers/UkeUsbLogDxe/UkeUsbLogDxe.c
++++ b/Platforms/Xiaomi/ukePkg/Drivers/UkeUsbLogDxe/UkeUsbLogDxe.c
+@@ -467,6 +467,21 @@
+        (UINTN)((Cbcr[4] & UKE_QUD_CBCR_CLK_OFF) ? 1 : 0)
+        );
+ 
++  // Snapshot is diagnostic only. Reading a power-gated controller can hang
++  // the bus before the OS hand-off. Do not touch PHY/EUD/DWC3 if not ready.
++  if (((CfgGdscr & UKE_QUD_CFG_GDSCR_POWER_UP_COMPLETE) == 0) ||
++      ((Gdscr & UKE_QUD_GDSCR_PWR_ON) == 0) ||
++      ((Bcr & 1U) != 0)) {
++    Log ("UKE-USBST: snapshot skipped (USB domain not ready)");
++    return;
++  }
++  for (Index = 0; Index < UKE_QUD_CBCR_REQUIRED; Index++) {
++    if ((Cbcr[Index] & UKE_QUD_CBCR_CLK_OFF) != 0) {
++      Log ("UKE-USBST: snapshot skipped (required clock %u halted)", Index);
++      return;
++    }
++  }
++
+   Ctrl0     = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_UTMI_CTRL0);
+   Ctrl5     = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_UTMI_CTRL5);
+   Common0   = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_CTRL_COMMON0);
+@@ -804,7 +819,8 @@
+        Cbcr[0], Cbcr[1], Cbcr[2], Cbcr[3], Cbcr[4]
+        );
+ 
+-  Powered = (CfgGdscr & UKE_QUD_CFG_GDSCR_POWER_UP_COMPLETE) != 0;
++  Powered = ((CfgGdscr & UKE_QUD_CFG_GDSCR_POWER_UP_COMPLETE) != 0) &&
++            ((Gdscr & UKE_QUD_GDSCR_PWR_ON) != 0);
+   ClocksRunning = 0;
+   for (Index = 0; Index < UKE_QUD_CBCR_REQUIRED; Index++) {
+     if ((Cbcr[Index] & UKE_QUD_CBCR_CLK_OFF) == 0) {
+@@ -821,14 +837,8 @@
+          (UINTN)UKE_QUD_CBCR_REQUIRED
+          );
+ 
+-    //
+-    // Still worth a look when the power is on but a clock is gated: the core is
+-    // readable then, and a silent GSNPSID answers "wrong base address" instead of
+-    // "no power".
+-    //
+-    if (!Powered || ((Bcr & 1U) != 0)) {
+-      return;
+-    }
++    // Do not probe a non-inheritable controller: diagnostics must not stall boot.
++    return;
+   }
+ 
+   Gsnpsid = MmioRead32 (UKE_QUD_DWC3_BASE + UKE_QUD_DWC3_GSNPSID);

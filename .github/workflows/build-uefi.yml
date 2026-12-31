@@ -78,6 +78,16 @@ jobs:
           submodules: recursive
           path: uefi-uke
 
+      - name: Verify and apply USB snapshot guard to pinned UEFI source
+        working-directory: uefi-uke
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1e5b0005e4ee55e4ebce77548ae5b4d9255a18db"
+          git apply --check ../UniXNU-uke/patches/uefi/0001-guard-usb-diagnostics-when-domain-off.patch
+          git apply ../UniXNU-uke/patches/uefi/0001-guard-usb-diagnostics-when-domain-off.patch
+          git diff --check
+          git diff --stat
+
       - name: Restore cached uke UEFI DXE binaries
         id: uefi-bins-cache
         uses: actions/cache/restore@v4
